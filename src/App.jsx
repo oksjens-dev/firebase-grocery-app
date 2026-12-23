@@ -111,7 +111,9 @@ const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
 
-const appId = typeof globalThis.__app_id !== 'undefined' ? globalThis.__app_id : 'default-app-id';
+const usesPreviewData = import.meta.env.VITE_GROCERY_PREVIEW_DATA === true;
+const appId = usesPreviewData ? 'preview-recipe-link'
+  : typeof globalThis.__app_id !== 'undefined' ? globalThis.__app_id : 'default-app-id';
 
 // --- Constants ---
 const DEFAULT_CATEGORIES = [
@@ -1183,7 +1185,7 @@ export default function App() {
       },
       recipes: {
         title: 'Our Recipes',
-        detail: `${recipes.length} ${recipes.length === 1 ? 'recipe' : 'recipes'} saved`,
+        detail: `${recipes.length} ${recipes.length === 1 ? 'recipe' : 'recipes'} saved${usesPreviewData ? ' · Preview data' : ''}`,
         search: { label: 'Search recipes', value: recipeSearchTerm, update: setRecipeSearchTerm },
       },
       history: {
@@ -1408,7 +1410,15 @@ export default function App() {
           {filteredRecipes.map(recipe => (
             <li key={recipe.id} className="glass-surface glass-row">
               <button type="button" className="glass-row-link" onClick={() => setSelectedRecipe(recipe)}>
-                <span className="glass-row-icon"><ChefHat size={20} aria-hidden="true" /></span>
+                <span className="glass-row-icon relative overflow-hidden">
+                  <ChefHat size={20} aria-hidden="true" />
+                  {recipe.imageUrl && /^https:\/\//i.test(recipe.imageUrl) && (
+                    <img key={recipe.imageUrl} src={recipe.imageUrl} alt="" loading="lazy"
+                      referrerPolicy="no-referrer"
+                      className="absolute inset-0 h-full w-full object-cover"
+                      onError={(event) => { event.currentTarget.style.display = 'none'; }} />
+                  )}
+                </span>
                 <span className="glass-row-main">
                   <strong>{recipe.name}</strong>
                   <small>{recipe.ingredients.length} {recipe.ingredients.length === 1 ? 'ingredient' : 'ingredients'}</small>
