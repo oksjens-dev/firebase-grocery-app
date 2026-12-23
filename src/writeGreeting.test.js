@@ -40,7 +40,8 @@ test('cancels a previous run before restarting the greeting', (context) => {
   assert.equal(complete.mock.callCount(), 1);
 });
 
-test('replays on foreground and page-cache restore, with listener cleanup', () => {
+test('replays on foreground, page-cache restore and focus without double replay', (context) => {
+  context.mock.timers.enable({ apis: ['Date'] });
   const page = Object.assign(new EventTarget(), { visibilityState: 'hidden' });
   const window = new EventTarget();
   let called = 0;
@@ -50,9 +51,16 @@ test('replays on foreground and page-cache restore, with listener cleanup', () =
   assert.equal(called, 0);
   page.visibilityState = 'visible';
   page.dispatchEvent(new Event('visibilitychange'));
+  window.dispatchEvent(new Event('focus'));
+  assert.equal(called, 1);
+  context.mock.timers.tick(250);
   window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
   assert.equal(called, 2);
+  context.mock.timers.tick(250);
+  window.dispatchEvent(new Event('focus'));
+  assert.equal(called, 3);
   unsubscribe();
+  context.mock.timers.tick(250);
   page.dispatchEvent(new Event('visibilitychange'));
-  assert.equal(called, 2);
+  assert.equal(called, 3);
 });
