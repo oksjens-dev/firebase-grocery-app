@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseRecipe, publicWebUrl } from '../server/recipeImport.js';
-import { addShoppingIngredients, shoppingIngredient } from './recipeIngredients.js';
+import { addShoppingIngredients, recipeIngredientCategory, shoppingIngredient } from './recipeIngredients.js';
 
 test('imports nested recipe data and preserves measured ingredients and cooking details', () => {
   const page = 'https://recipes.example.com/dishes/pasta';
@@ -63,4 +63,22 @@ test('skips active matches, reuses bought items, and is safe to retry from a sta
   assert.equal(stored.get('lemon').quantityValue, 3);
   assert.equal(stored.get('garlic').buyCount, 2);
   assert.equal(stored.size, 3);
+});
+
+test('assigns bilingual grocery categories and respects a saved exact match', () => {
+  const cases = {
+    '3 large eggs': 'dairy',
+    '2 Zwiebeln, gewürfelt': 'veggies',
+    '½ lemon, juiced': 'fruit',
+    '4 salmon fillets': 'meat',
+    '250 g Weizenmehl': 'pasta',
+    '2 EL Olivenöl': 'sauces',
+    '1 can diced tomatoes': 'sauces',
+    '1 handful fresh basil': 'herbs',
+    '2 tbsp tomato paste': 'sauces',
+  };
+  for (const [ingredient, expected] of Object.entries(cases)) {
+    assert.equal(recipeIngredientCategory(ingredient), expected, ingredient);
+  }
+  assert.equal(recipeIngredientCategory('2 lemons', [{ name: 'Lemon', category: 'veggies' }]), 'veggies');
 });

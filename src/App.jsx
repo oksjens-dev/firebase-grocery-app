@@ -69,7 +69,7 @@ import {
   itemSimilarity,
   normalizeItemName,
 } from './itemMatching';
-import { addShoppingIngredients, shoppingIngredient } from './recipeIngredients';
+import { addShoppingIngredients, recipeIngredientCategory } from './recipeIngredients';
 import { buildShoppingAnalytics, eventYear, getDailyShoppingInsight, isOpenTripItem } from './shoppingAnalytics';
 
 // --- Firebase Configuration ---
@@ -1079,7 +1079,7 @@ export default function App() {
       setNewRecipeInstructions(result.instructions);
       setNewRecipeIngredients(result.ingredients.map((name) => ({
         name,
-        category: inferPreferredCategory(shoppingIngredient({ name }).name) || 'other',
+        category: recipeIngredientCategory(name, itemCategoryExamples),
       })));
     } catch (error) {
       setRecipeFormError(error instanceof SyntaxError
@@ -1764,19 +1764,26 @@ export default function App() {
             </fieldset>
           </Modal>
 
-          <Modal isOpen={isAddRecipeOpen} onClose={() => {
-            if (!isImportingRecipe && !isSavingRecipe) setIsAddRecipeOpen(false);
-          }} title="New Recipe">
+          <Modal isOpen={isAddRecipeOpen} onClose={isImportingRecipe || isSavingRecipe ? undefined : () => setIsAddRecipeOpen(false)} title="New Recipe">
              <div className="space-y-4">
               <div>
                 <label htmlFor="recipe-link" className="block text-sm font-medium text-gray-700 mb-1">Recipe link</label>
                 <div className="flex gap-2">
                   <input id="recipe-link" type="url" value={recipeLink} onChange={(event) => setRecipeLink(event.target.value)}
+                    onKeyDown={(event) => { if (event.key === 'Enter') importRecipe(); }}
                     placeholder="https://…" className="flex-1 min-w-0 p-3 border border-gray-300 rounded-xl text-base" />
-                  <button type="button" className="glass-primary px-3" disabled={!recipeLink.trim() || isImportingRecipe || isSavingRecipe}
+                  <button type="button" className="glass-primary shrink-0 px-3" disabled={!recipeLink.trim() || isImportingRecipe || isSavingRecipe}
                     onClick={importRecipe}>{isImportingRecipe ? 'Importing…' : 'Import'}</button>
                 </div>
-                {recipeImport && <p role="status" className="mt-2 text-sm">Imported recipe. Review the details before saving.</p>}
+                {recipeImport && (
+                  <div className="glass-inset mt-3 flex items-center gap-3 p-3">
+                    {recipeImport.imageUrl && (
+                      <img src={recipeImport.imageUrl} alt="" className="h-14 w-14 shrink-0 rounded-lg object-cover"
+                        referrerPolicy="no-referrer" onError={(event) => { event.currentTarget.hidden = true; }} />
+                    )}
+                    <p role="status" className="text-sm">Review the ingredients, categories, and instructions before saving.</p>
+                  </div>
+                )}
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Recipe Name</label>
@@ -1788,24 +1795,26 @@ export default function App() {
                 <label className="block text-sm font-medium text-gray-700 mb-2">Ingredients</label>
                 <div className="space-y-2">
                   {newRecipeIngredients.map((ing, index) => (
-                    <div key={index} className="flex gap-2">
+                    <div key={index} className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 sm:grid-cols-[minmax(0,1fr)_11rem_auto]">
                       <input 
                         type="text"
                         value={ing.name}
                         onChange={(e) => updateNewRecipeIngredient(index, 'name', e.target.value)}
                         placeholder="Ingredient"
-                        className="flex-1 min-w-0 bg-gray-50 p-2.5 rounded-lg border border-gray-200 focus:ring-2 focus:ring-indigo-500 outline-none text-base"
+                        aria-label={`Ingredient ${index + 1}`}
+                        className="col-span-2 min-w-0 sm:col-span-1 bg-gray-50 p-2.5 rounded-lg border border-gray-200 focus:ring-2 focus:ring-indigo-500 outline-none text-base"
                       />
                       <select
                         value={ing.category}
+                        aria-label={`Category for ${ing.name || `ingredient ${index + 1}`}`}
                         onChange={(e) => updateNewRecipeIngredient(index, 'category', e.target.value)}
-                        className="w-24 sm:w-32 bg-gray-50 p-2.5 rounded-lg border border-gray-200 focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
+                        className="w-full min-w-0 bg-gray-50 p-2.5 rounded-lg border border-gray-200 focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
                       >
-                        <option value="other">Other</option>
                         {DEFAULT_CATEGORIES.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                       </select>
                       <button 
                         onClick={() => removeNewRecipeIngredientRow(index)}
+                        aria-label={`Remove ingredient ${index + 1}`}
                         className="p-2.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"
                       >
                         <X size={18} />
@@ -1827,7 +1836,7 @@ export default function App() {
               </div>
               {recipeFormError && <p role="alert" className="text-sm text-red-600">{recipeFormError}</p>}
               <button onClick={addRecipe} disabled={isImportingRecipe || isSavingRecipe || !newRecipeName.trim()}
-                className="glass-primary px-4 py-3">{isSavingRecipe ? 'Saving…' : 'Save Recipe'}</button>
+                className="glass-primary w-full px-4 py-3">{isSavingRecipe ? 'Saving…' : 'Save Recipe'}</button>
             </div>
           </Modal>
 

@@ -1,4 +1,4 @@
-import { findSemanticMatch, normalizeItemName } from './itemMatching.js';
+import { findSemanticMatch, inferPreferredCategory, normalizeItemName } from './itemMatching.js';
 
 const fractions = { '½': 0.5, '⅓': 1 / 3, '⅔': 2 / 3, '¼': 0.25, '¾': 0.75, '⅛': 0.125, '⅜': 0.375, '⅝': 0.625, '⅞': 0.875 };
 const units = new Map([
@@ -34,6 +34,35 @@ export function shoppingIngredient(ingredient) {
   }
   name = name.replace(/,\s+.*$|\s*\([^)]*\)\s*$|\s+(?:to taste|as needed)$/i, '').trim();
   return { name: name || fullName, value: Number.isFinite(value) && value > 0 ? value : 1, unit, category: ingredient.category };
+}
+
+const recipeCategories = [
+  ['sauces', 'canned beans|canned chickpeas|canned lentils|canned tomatoes|canned tuna|dose tomaten|olive oil|olivenol|rapeseed oil|oil|ol|tomato sauce|tomato puree|passata|pesto|mustard|senf|mayonnaise|ketchup|cumin|kreuzkummel|cinnamon|zimt|nutmeg|muskat|black pepper|pfeffer|sugar|zucker|honey|honig|baking powder|backpulver|vanilla|vanille'],
+  ['dairy', 'milk|milch|cream|sahne|egg|ei|eier|butter|cheese|kase|parmesan|mozzarella|feta|yogurt|yoghurt|joghurt|quark|mascarpone|skyr|tofu|tempeh|schmand'],
+  ['meat', 'chicken|hahnchen|huhn|beef|rind|steak|pork|schwein|lamb|lamm|turkey|pute|bacon|speck|ham|schinken|sausage|wurst|salmon|lachs|tuna|thunfisch|cod|kabeljau|shrimp|garnelen|fish|fisch|hackfleisch'],
+  ['veggies', 'onion|zwiebel|shallot|schalotte|garlic|knoblauch|ginger|ingwer|tomato|tomate|potato|kartoffel|carrot|karotte|mohre|broccoli|cauliflower|blumenkohl|zucchini|courgette|aubergine|eggplant|spinach|spinat|cucumber|gurke|lettuce|salat|bell pepper|paprika|celery|sellerie|mushroom|champignon|leek|lauch|pea|erbse|cabbage|kohl|avocado|pumpkin|kurbis|asparagus|spargel'],
+  ['fruit', 'lemon|zitrone|lime|limette|orange|apple|apfel|banana|banane|pear|birne|berry|beere|strawberry|erdbeere|raspberry|himbeere|blueberry|heidelbeere|mango|pineapple|ananas|grape|traube|peach|pfirsich|plum|pflaume'],
+  ['pasta', 'flour|mehl|weizenmehl|dinkelmehl|roggenmehl|starch|starke|semolina|gries|bulgur|polenta|spaghetti|penne|macaroni|fusilli|lasagne|linguine|tagliatelle|tortilla|reis|nudel|brot'],
+  ['sweets', 'chocolate|schokolade|cocoa|kakao|cookie|keks'],
+].map(([category, names]) => [category, names.split('|').map(normalizeItemName)]);
+
+export function recipeIngredientCategory(ingredient, knownItems = []) {
+  const name = shoppingIngredient({ name: ingredient }).name;
+  const normalized = normalizeItemName(name);
+  if (!normalized) return 'other';
+  const known = knownItems.find((item) => item.category && item.category !== 'other'
+    && normalizeItemName(item.name) === normalized);
+  if (known) return known.category;
+
+  const contains = (part) => Boolean(part) && (' ' + normalized + ' ').includes(' ' + part + ' ');
+  if (/\b(?:cans?|canned|tins?|tinned|dose|konserve)\b/i.test(ingredient) &&
+      /\b(?:tomato|tomatoes|tomaten|tuna|thunfisch|beans|bohnen|chickpeas|kichererbsen|lentils|linsen|coconut milk|kokosmilch)\b/i.test(ingredient)) {
+    return 'sauces';
+  }
+  if (recipeCategories[0][1].some(contains)) return 'sauces';
+  const preferred = inferPreferredCategory(ingredient);
+  if (preferred !== 'other') return preferred;
+  return recipeCategories.slice(1).find(([, names]) => names.some(contains))?.[0] ?? 'other';
 }
 
 export async function addShoppingIngredients({ ingredients, currentItems, itemRef, transact, timestamp }) {
