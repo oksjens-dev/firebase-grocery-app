@@ -1,3 +1,4 @@
+import HouseholdAccess from './HouseholdAccess';
 import SilkWaves from './SilkWaves';
 import './softGlass.css';
 import React, { useState, useEffect, useMemo, useRef, useId } from 'react';
@@ -372,10 +373,24 @@ const RecipeDetailContent = ({ recipe, onClose, onUpdate, onAddIngredients }) =>
 // --- Main App Component ---
 
 export default function App() {
+  if (import.meta.env.VITE_GROCERY_HOUSEHOLD_AUTH === 'true') {
+    return (
+      <HouseholdAccess auth={auth} db={db} appId={appId}>
+        {(member, onSignOut) => (
+          <GroceryApp key={member.uid} householdUser={member} onSignOut={onSignOut} />
+        )}
+      </HouseholdAccess>
+    );
+  }
+  return <GroceryApp />;
+}
+
+function GroceryApp({ householdUser, onSignOut }) {
   const [appearance, setAppearance] = useState(() => localStorage.getItem('grocery-appearance') || 'system');
   const [backgroundMotion, setBackgroundMotion] = useState(() => localStorage.getItem('grocery-background-motion') || 'on');
   const [systemDark, setSystemDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches);
-  const [user, setUser] = useState(null);
+  const [legacyUser, setUser] = useState(null);
+  const user = householdUser ?? legacyUser;
   const [authError, setAuthError] = useState(null);
   const [isLoadingLong, setIsLoadingLong] = useState(false);
   const [activeTab, setActiveTab] = useState('home');
@@ -472,6 +487,7 @@ export default function App() {
   // --- Auth & Data Sync ---
 
   useEffect(() => {
+    if (householdUser) return;
     const timer = setTimeout(() => setIsLoadingLong(true), 4000);
 
     const initAuth = async () => {
@@ -499,7 +515,7 @@ export default function App() {
       unsubscribe();
       clearTimeout(timer);
     };
-  }, []);
+  }, [householdUser]);
 
   useEffect(() => {
     if (!user) return;
@@ -1208,6 +1224,11 @@ export default function App() {
     <div className="glass-settings space-y-4">
       <button onClick={() => setActiveTab('home')} className="text-sm font-bold text-[#7548D8]">← Home</button>
       <div><p className="text-xs font-bold uppercase tracking-widest text-[#7548D8]">Marie &amp; Jens</p><h1 className="text-3xl font-bold mt-1">Settings</h1></div>
+      {onSignOut && (
+        <button type="button" className="glass-surface glass-card w-full p-4 text-left font-semibold" onClick={onSignOut}>
+          Sign out
+        </button>
+      )}
       <section><p className="text-xs font-bold uppercase tracking-widest text-gray-400 mb-2">General</p><div className="glass-surface glass-card overflow-hidden"><div className="p-4 border-b border-purple-50"><div className="flex gap-3 items-center mb-3"><span className="p-2 rounded-xl bg-purple-50 text-[#7548D8]"><Settings size={18} /></span><span><strong className="block">Appearance</strong><small className="text-gray-500">System follows your iPhone schedule</small></span></div><div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-purple-50">{['system','light','dark'].map(mode => <button key={mode} onClick={() => updateAppearance(mode)} className={`py-2 rounded-lg text-xs font-bold capitalize ${appearance === mode ? 'bg-white text-[#7548D8] shadow-sm' : 'text-gray-500'}`}>{mode}</button>)}</div></div><div className="flex gap-3 items-center p-4"><span className="p-2 rounded-xl bg-purple-50 text-[#7548D8]"><Package size={18} /></span><span><strong className="block">Categories</strong><small className="text-gray-500">{DEFAULT_CATEGORIES.length} categories · English primary</small></span></div></div></section>
       <section className="glass-surface glass-card p-4">
         <fieldset>
