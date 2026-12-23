@@ -490,6 +490,9 @@ export default function App() {
   const itemNameInput = useRef(null);
   const itemSavePending = useRef(false);
   const [deleteYear, setDeleteYear] = useState(null);
+  const [itemToDelete, setItemToDelete] = useState(null);
+  const [isDeletingItem, setIsDeletingItem] = useState(false);
+  const [deleteItemError, setDeleteItemError] = useState('');
   
   const [newRecipeName, setNewRecipeName] = useState('');
   const [newRecipeIngredients, setNewRecipeIngredients] = useState([{ name: '', category: 'other' }]); 
@@ -980,12 +983,31 @@ export default function App() {
     }
   };
 
-  const deleteItem = async (id) => {
-    if (!user) return;
+  const requestItemDeletion = (item) => {
+    setDeleteItemError('');
+    setItemToDelete(item);
+  };
+
+  const deleteItem = async () => {
+    if (!user || !itemToDelete || isDeletingItem) return;
+    setIsDeletingItem(true);
+    setDeleteItemError('');
     try {
-      await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'items', id));
-    } catch (e) {
-      console.error("Error deleting item", e);
+      const itemRef = doc(db, 'artifacts', appId, 'public', 'data', 'items', itemToDelete.id);
+      const deleted = await runTransaction(db, async (transaction) => {
+        const snapshot = await transaction.get(itemRef);
+        if (!snapshot.exists()) return true;
+        if (Boolean(snapshot.data().isBought) !== Boolean(itemToDelete.isBought)) return false;
+        transaction.delete(itemRef);
+        return true;
+      });
+      if (deleted) setItemToDelete(null);
+      else setDeleteItemError('This item has moved on the shared list. Close this message and check the item again.');
+    } catch (error) {
+      console.error('Error deleting item', error);
+      setDeleteItemError('Could not delete the item. Try again.');
+    } finally {
+      setIsDeletingItem(false);
     }
   };
 
@@ -1347,6 +1369,11 @@ export default function App() {
                     <button type="button" aria-label={`Edit quantity for ${item.name}, currently ${formatQuantity(item)}`} onClick={() => openQuantityEditor(item)} className="glass-quantity">
                       <span>{formatQuantity(item)}</span>
                     </button>
+                    <button type="button" aria-label={`Delete ${item.name} from shopping list`}
+                      onClick={() => requestItemDeletion(item)}
+                      className="glass-circle glass-delete min-h-11 min-w-11 shrink-0">
+                      <Trash2 size={16} aria-hidden="true" />
+                    </button>
                   </div>
                 ))}
               </section>
@@ -1395,6 +1422,10 @@ export default function App() {
               </div>
               <button type="button" aria-label={`Add ${item.name} back`} onClick={() => addHistoryItemBack(item)} className="glass-circle glass-inset glass-accent">
                 <Plus size={19} aria-hidden="true" />
+              </button>
+              <button type="button" aria-label={`Delete ${item.name} from recents`}
+                onClick={() => requestItemDeletion(item)} className="glass-circle glass-inset glass-delete min-h-11 min-w-11 shrink-0">
+                <Trash2 size={16} aria-hidden="true" />
               </button>
             </li>
           ))}
@@ -1753,7 +1784,7 @@ export default function App() {
               )}
               {editingQuantity && (
                 <button type="button" className="min-h-11 w-full font-semibold text-red-700 [.theme-dark_&]:text-red-300" onClick={() => {
-                  deleteItem(editingQuantity.id);
+                  requestItemDeletion(editingQuantity);
                   closeAddItemModal();
                 }}>Remove from list</button>
               )}
@@ -1847,6 +1878,25 @@ export default function App() {
               {recipeFormError && <p role="alert" className="text-sm text-red-600">{recipeFormError}</p>}
               <button onClick={addRecipe} disabled={isImportingRecipe || isSavingRecipe || !newRecipeName.trim()}
                 className="glass-primary w-full px-4 py-3">{isSavingRecipe ? 'Saving…' : 'Save Recipe'}</button>
+            </div>
+          </Modal>
+
+          <Modal isOpen={Boolean(itemToDelete)}
+            onClose={isDeletingItem ? undefined : () => setItemToDelete(null)}
+            title={itemToDelete ? `Delete ${itemToDelete.name}?` : ''}>
+            <div className="space-y-4">
+              <p className="text-sm">{itemToDelete?.isBought
+                ? 'This removes the item from Recently Bought.'
+                : 'This removes the item from your shopping list.'}</p>
+              {deleteItemError && <p role="alert" className="text-sm text-red-600">{deleteItemError}</p>}
+              <div className="flex gap-2">
+                <button type="button" disabled={isDeletingItem} onClick={() => setItemToDelete(null)}
+                  className="glass-inset min-h-11 flex-1 p-3 font-semibold">Cancel</button>
+                <button type="button" disabled={isDeletingItem} onClick={deleteItem}
+                  className="min-h-11 flex-1 rounded-xl bg-red-700 p-3 font-semibold text-white disabled:opacity-60">
+                  {isDeletingItem ? 'Deleting…' : 'Delete item'}
+                </button>
+              </div>
             </div>
           </Modal>
 
