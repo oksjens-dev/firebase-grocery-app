@@ -54,13 +54,13 @@ import {
   deleteDoc,
   doc,
   onSnapshot,
+  getDocsFromServer,
   serverTimestamp,
   runTransaction,
   writeBatch
 } from 'firebase/firestore';
 import {
   chooseMergedItem,
-  consolidateItemEntries,
   findDuplicateGroups,
   findItemSuggestions,
   findSemanticMatch,
@@ -69,6 +69,7 @@ import {
   itemSimilarity,
   normalizeItemName,
 } from './itemMatching';
+import { addShoppingIngredients, shoppingIngredient } from './recipeIngredients';
 import { buildShoppingAnalytics, eventYear, getDailyShoppingInsight, isOpenTripItem } from './shoppingAnalytics';
 
 // --- Firebase Configuration ---
@@ -212,8 +213,10 @@ const PodiumStep = ({ rank, recipe, height, color, textColor }) => (
 );
 
 // New Component for Editable Recipe Details
-const RecipeDetailContent = ({ recipe, onClose, onUpdate, onAddIngredients }) => {
+const RecipeDetailContent = ({ recipe, onUpdate, onAddIngredients }) => {
   const [isEditing, setIsEditing] = useState(false);
+  const [shoppingStatus, setShoppingStatus] = useState('');
+  const [isAddingIngredients, setIsAddingIngredients] = useState(false);
   const [editedName, setEditedName] = useState(recipe.name);
   const [editedIngredients, setEditedIngredients] = useState(
     recipe.ingredients.map(i => ({ 
@@ -329,10 +332,20 @@ const RecipeDetailContent = ({ recipe, onClose, onUpdate, onAddIngredients }) =>
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-end">
+      <div className="flex items-start gap-3">
+        {recipe.imageUrl && /^https:\/\//i.test(recipe.imageUrl) && (
+          <img src={recipe.imageUrl} alt={recipe.name}
+            className="h-20 w-20 shrink-0 rounded-xl object-cover"
+            loading="lazy" referrerPolicy="no-referrer"
+            onError={(event) => { event.currentTarget.hidden = true; }} />
+        )}
+        {recipe.sourceUrl && /^https?:\/\//i.test(recipe.sourceUrl) && (
+          <a href={recipe.sourceUrl} target="_blank" rel="noopener noreferrer"
+            className="text-sm font-semibold text-indigo-600 underline">Original recipe</a>
+        )}
         <button 
           onClick={() => setIsEditing(true)} 
-          className="flex items-center gap-1.5 text-sm font-medium text-indigo-600 bg-indigo-50 px-3 py-1.5 rounded-lg hover:bg-indigo-100 transition-colors"
+          className="ml-auto flex items-center gap-1.5 text-sm font-medium text-indigo-600 bg-indigo-50 px-3 py-1.5 rounded-lg hover:bg-indigo-100 transition-colors"
         >
           <Edit2 size={16} /> Edit Recipe
         </button>
@@ -360,11 +373,22 @@ const RecipeDetailContent = ({ recipe, onClose, onUpdate, onAddIngredients }) =>
       )}
 
       <button 
-        onClick={() => { onAddIngredients(recipe); onClose(); }} 
+        disabled={isAddingIngredients}
+        onClick={async () => {
+          setIsAddingIngredients(true);
+          try {
+            setShoppingStatus(await onAddIngredients(recipe));
+          } catch {
+            setShoppingStatus('Could not update the shopping list. Try again.');
+          } finally {
+            setIsAddingIngredients(false);
+          }
+        }} 
         className="glass-primary px-4 py-3"
       >
-        <Plus size={20} /> Add Ingredients to List
+        <Plus size={20} /> {isAddingIngredients ? 'Checking shopping list…' : 'Add Ingredients to List'}
       </button>
+      {shoppingStatus && <p role="status" className="text-sm">{shoppingStatus}</p>}
     </div>
   );
 };
@@ -468,6 +492,11 @@ export default function App() {
   const [newRecipeName, setNewRecipeName] = useState('');
   const [newRecipeIngredients, setNewRecipeIngredients] = useState([{ name: '', category: 'other' }]); 
   const [newRecipeInstructions, setNewRecipeInstructions] = useState('');
+  const [recipeLink, setRecipeLink] = useState('');
+  const [recipeImport, setRecipeImport] = useState(null);
+  const [isImportingRecipe, setIsImportingRecipe] = useState(false);
+  const [isSavingRecipe, setIsSavingRecipe] = useState(false);
+  const [recipeFormError, setRecipeFormError] = useState('');
 
   // --- Auth & Data Sync ---
 
@@ -1031,8 +1060,40 @@ export default function App() {
     setNewRecipeIngredients(newRecipeIngredients.filter((_, i) => i !== index));
   };
 
+  const importRecipe = async () => {
+    if (!recipeLink.trim() || isImportingRecipe || isSavingRecipe) return;
+    if ((newRecipeName.trim() || newRecipeInstructions.trim() || newRecipeIngredients.some((ingredient) => ingredient.name.trim()))
+        && !window.confirm('Replace the current recipe draft with this import?')) return;
+    setIsImportingRecipe(true);
+    setRecipeFormError('');
+    try {
+      const response = await fetch('/api/import-recipe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: recipeLink.trim() }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error);
+      setRecipeImport({ sourceUrl: result.sourceUrl, imageUrl: result.imageUrl });
+      setNewRecipeName(result.name);
+      setNewRecipeInstructions(result.instructions);
+      setNewRecipeIngredients(result.ingredients.map((name) => ({
+        name,
+        category: inferPreferredCategory(shoppingIngredient({ name }).name) || 'other',
+      })));
+    } catch (error) {
+      setRecipeFormError(error instanceof SyntaxError
+        ? 'Recipe import is unavailable. You can enter the recipe manually.'
+        : error.message || 'Could not import this recipe.');
+    } finally {
+      setIsImportingRecipe(false);
+    }
+  };
+
   const addRecipe = async () => {
-    if (!newRecipeName.trim() || !user) return;
+    if (!newRecipeName.trim() || !user || isSavingRecipe || isImportingRecipe) return;
+    setIsSavingRecipe(true);
+    setRecipeFormError('');
     
     const ingredientsList = newRecipeIngredients
       .filter(ing => ing.name.trim().length > 0)
@@ -1047,26 +1108,37 @@ export default function App() {
         name: newRecipeName.trim(),
         ingredients: ingredientsList,
         instructions: newRecipeInstructions,
+        ...recipeImport,
         createdAt: serverTimestamp()
       });
       setIsAddRecipeOpen(false);
       setNewRecipeName('');
       setNewRecipeIngredients([{ name: '', category: 'other' }]);
       setNewRecipeInstructions('');
+      setRecipeLink('');
+      setRecipeImport(null);
     } catch (e) {
       console.error("Error adding recipe", e);
+      setRecipeFormError('Could not save this recipe. Try again.');
+    } finally {
+      setIsSavingRecipe(false);
     }
   };
 
-  const addRecipeToShoppingList = async (recipe, showAlert = true) => {
-    if (!user) return;
-    const consolidatedIngredients = consolidateItemEntries(recipe.ingredients);
-
-    const promises = consolidatedIngredients.map(async (ing) => {
-      await addItem(ing.name, ing.category || 'other', ing.quantity || 1);
+  const addRecipeToShoppingList = async (recipe) => {
+    if (!user) throw new Error('Shopping list is unavailable');
+    const itemsRef = collection(db, 'artifacts', appId, 'public', 'data', 'items');
+    const latest = await getDocsFromServer(itemsRef);
+    const currentItems = latest.docs.map((snapshot) => ({ ...snapshot.data(), id: snapshot.id }));
+    const { added, skipped } = await addShoppingIngredients({
+      ingredients: recipe.ingredients,
+      currentItems,
+      itemRef: (id) => doc(itemsRef, id),
+      transact: (operation) => runTransaction(db, operation),
+      timestamp: serverTimestamp,
     });
-    await Promise.all(promises);
-    if (showAlert) alert(`Added ingredients for ${recipe.name} to list!`);
+    if (!added && !skipped) return 'This recipe has no ingredients to add.';
+    return skipped ? `Added ${added}. Already on the list: ${skipped}.` : `Added ${added} to the shopping list.`;
   };
 
   const addHistoryItemBack = (item) => openAddItemModal(item);
@@ -1088,11 +1160,16 @@ export default function App() {
         date: date.toISOString(),
       });
       
+      let ingredientStatus = '';
       if (window.confirm(`Do you want to add the ingredients for ${recipe.name} to your shopping list?`)) {
-        await addRecipeToShoppingList(recipe, false);
+        try {
+          ingredientStatus = ' ' + await addRecipeToShoppingList(recipe);
+        } catch {
+          ingredientStatus = ' Could not add ingredients. Try again from the recipe.';
+        }
       }
       
-      alert(`Planned ${recipe.name} for ${date.toLocaleDateString('en-US', {weekday: 'long'})}!`);
+      alert(`Planned ${recipe.name} for ${date.toLocaleDateString('en-US', {weekday: 'long'})}!${ingredientStatus}`);
     } catch(e) { console.error(e) }
   };
 
@@ -1687,8 +1764,20 @@ export default function App() {
             </fieldset>
           </Modal>
 
-          <Modal isOpen={isAddRecipeOpen} onClose={() => setIsAddRecipeOpen(false)} title="New Recipe">
+          <Modal isOpen={isAddRecipeOpen} onClose={() => {
+            if (!isImportingRecipe && !isSavingRecipe) setIsAddRecipeOpen(false);
+          }} title="New Recipe">
              <div className="space-y-4">
+              <div>
+                <label htmlFor="recipe-link" className="block text-sm font-medium text-gray-700 mb-1">Recipe link</label>
+                <div className="flex gap-2">
+                  <input id="recipe-link" type="url" value={recipeLink} onChange={(event) => setRecipeLink(event.target.value)}
+                    placeholder="https://…" className="flex-1 min-w-0 p-3 border border-gray-300 rounded-xl text-base" />
+                  <button type="button" className="glass-primary px-3" disabled={!recipeLink.trim() || isImportingRecipe || isSavingRecipe}
+                    onClick={importRecipe}>{isImportingRecipe ? 'Importing…' : 'Import'}</button>
+                </div>
+                {recipeImport && <p role="status" className="mt-2 text-sm">Imported recipe. Review the details before saving.</p>}
+              </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Recipe Name</label>
                 <input type="text" value={newRecipeName} onChange={(e) => setNewRecipeName(e.target.value)} placeholder="e.g. Spaghetti Carbonara" className="w-full p-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none text-base" />
@@ -1736,7 +1825,9 @@ export default function App() {
                 <label className="block text-sm font-medium text-gray-700 mb-1">Instructions</label>
                 <textarea value={newRecipeInstructions} onChange={(e) => setNewRecipeInstructions(e.target.value)} placeholder="1. Boil pasta..." rows={5} className="w-full p-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none resize-none text-base" />
               </div>
-              <button onClick={addRecipe} className="glass-primary px-4 py-3">Save Recipe</button>
+              {recipeFormError && <p role="alert" className="text-sm text-red-600">{recipeFormError}</p>}
+              <button onClick={addRecipe} disabled={isImportingRecipe || isSavingRecipe || !newRecipeName.trim()}
+                className="glass-primary px-4 py-3">{isSavingRecipe ? 'Saving…' : 'Save Recipe'}</button>
             </div>
           </Modal>
 
@@ -1751,7 +1842,6 @@ export default function App() {
              {selectedRecipe && (
                 <RecipeDetailContent 
                   recipe={selectedRecipe} 
-                  onClose={() => setSelectedRecipe(null)}
                   onUpdate={updateRecipe}
                   onAddIngredients={addRecipeToShoppingList}
                 />
