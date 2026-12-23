@@ -407,6 +407,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('home');
   const [homeGreeting, setHomeGreeting] = useState(getHomeGreeting);
   const [tripDay, setTripDay] = useState(() => new Date().toDateString());
+  const [greetingRun, setGreetingRun] = useState(0);
   const [hasWrittenGreeting, setHasWrittenGreeting] = useState(false);
   
   // Data State
@@ -451,12 +452,26 @@ export default function App() {
       timer = scheduleRefresh();
     }
 
-    document.addEventListener('visibilitychange', refresh);
-    window.addEventListener('pageshow', refresh);
+    function replayGreeting() {
+      refresh();
+      setHasWrittenGreeting(false);
+      setGreetingRun((run) => run + 1);
+    }
+
+    function handleVisibility() {
+      if (document.visibilityState === 'visible') replayGreeting();
+    }
+
+    function handlePageShow(event) {
+      if (event.persisted) replayGreeting();
+    }
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pageshow', handlePageShow);
     return () => {
       window.clearTimeout(timer);
-      document.removeEventListener('visibilitychange', refresh);
-      window.removeEventListener('pageshow', refresh);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pageshow', handlePageShow);
     };
   }, []);
 
@@ -1267,7 +1282,7 @@ export default function App() {
           <button type="button" aria-label="Settings" onClick={() => setActiveTab('settings')} className="glass-circle glass-surface">
             <Settings size={20} aria-hidden="true" />
           </button>
-          <h1 className="glass-greeting" aria-label={`${homeGreeting}, Marie & Jens`} data-writing={hasWrittenGreeting ? undefined : ''}>
+          <h1 key={greetingRun} className="glass-greeting" aria-label={`${homeGreeting}, Marie & Jens`} data-writing={hasWrittenGreeting ? undefined : ''}>
             <span className="glass-greeting-line glass-greeting-salutation">{homeGreeting}</span>
             <span className="glass-greeting-line glass-greeting-names" onAnimationEnd={() => setHasWrittenGreeting(true)}>
               Marie &amp; Jens
