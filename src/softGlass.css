@@ -167,10 +167,6 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .glass-greeting[data-writing] .glass-greeting-line {
-    -webkit-mask-image: linear-gradient(90deg, #000 92%, transparent);
-    mask-image: linear-gradient(90deg, #000 92%, transparent);
-    -webkit-mask-repeat: no-repeat;
-    mask-repeat: no-repeat;
     animation: glass-greeting-write 780ms linear both;
   }
   .glass-greeting[data-writing] .glass-greeting-names {
@@ -180,8 +176,8 @@
 }
 
 @keyframes glass-greeting-write {
-  from { -webkit-mask-size: 0 100%; mask-size: 0 100%; }
-  to { -webkit-mask-size: 110% 100%; mask-size: 110% 100%; }
+  from { -webkit-clip-path: inset(0 100% 0 0); clip-path: inset(0 100% 0 0); }
+  to { -webkit-clip-path: inset(0 -8% 0 -8%); clip-path: inset(0 -8% 0 -8%); }
 }
 
 .glass-surface {

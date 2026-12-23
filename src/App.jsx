@@ -54,13 +54,13 @@ import {
   deleteDoc,
   doc,
   onSnapshot,
+  getDocsFromServer,
   serverTimestamp,
   runTransaction,
   writeBatch
 } from 'firebase/firestore';
 import {
   chooseMergedItem,
-  consolidateItemEntries,
   findDuplicateGroups,
   findItemSuggestions,
   findSemanticMatch,
@@ -69,6 +69,7 @@ import {
   itemSimilarity,
   normalizeItemName,
 } from './itemMatching';
+import { addShoppingIngredients, recipeIngredientCategory } from './recipeIngredients';
 import { buildShoppingAnalytics, eventYear, getDailyShoppingInsight, isOpenTripItem } from './shoppingAnalytics';
 
 // --- Firebase Configuration ---
@@ -110,7 +111,9 @@ const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
 
-const appId = typeof globalThis.__app_id !== 'undefined' ? globalThis.__app_id : 'default-app-id';
+const usesPreviewData = import.meta.env.VITE_GROCERY_PREVIEW_DATA === true;
+const appId = usesPreviewData ? 'preview-recipe-link'
+  : typeof globalThis.__app_id !== 'undefined' ? globalThis.__app_id : 'default-app-id';
 
 // --- Constants ---
 const DEFAULT_CATEGORIES = [
@@ -212,8 +215,10 @@ const PodiumStep = ({ rank, recipe, height, color, textColor }) => (
 );
 
 // New Component for Editable Recipe Details
-const RecipeDetailContent = ({ recipe, onClose, onUpdate, onAddIngredients }) => {
+const RecipeDetailContent = ({ recipe, onUpdate, onAddIngredients }) => {
   const [isEditing, setIsEditing] = useState(false);
+  const [shoppingStatus, setShoppingStatus] = useState('');
+  const [isAddingIngredients, setIsAddingIngredients] = useState(false);
   const [editedName, setEditedName] = useState(recipe.name);
   const [editedIngredients, setEditedIngredients] = useState(
     recipe.ingredients.map(i => ({ 
@@ -329,10 +334,20 @@ const RecipeDetailContent = ({ recipe, onClose, onUpdate, onAddIngredients }) =>
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-end">
+      <div className="flex items-start gap-3">
+        {recipe.imageUrl && /^https:\/\//i.test(recipe.imageUrl) && (
+          <img src={recipe.imageUrl} alt={recipe.name}
+            className="h-20 w-20 shrink-0 rounded-xl object-cover"
+            loading="lazy" referrerPolicy="no-referrer"
+            onError={(event) => { event.currentTarget.hidden = true; }} />
+        )}
+        {recipe.sourceUrl && /^https?:\/\//i.test(recipe.sourceUrl) && (
+          <a href={recipe.sourceUrl} target="_blank" rel="noopener noreferrer"
+            className="text-sm font-semibold text-indigo-600 underline">Original recipe</a>
+        )}
         <button 
           onClick={() => setIsEditing(true)} 
-          className="flex items-center gap-1.5 text-sm font-medium text-indigo-600 bg-indigo-50 px-3 py-1.5 rounded-lg hover:bg-indigo-100 transition-colors"
+          className="ml-auto flex items-center gap-1.5 text-sm font-medium text-indigo-600 bg-indigo-50 px-3 py-1.5 rounded-lg hover:bg-indigo-100 transition-colors"
         >
           <Edit2 size={16} /> Edit Recipe
         </button>
@@ -360,11 +375,22 @@ const RecipeDetailContent = ({ recipe, onClose, onUpdate, onAddIngredients }) =>
       )}
 
       <button 
-        onClick={() => { onAddIngredients(recipe); onClose(); }} 
+        disabled={isAddingIngredients}
+        onClick={async () => {
+          setIsAddingIngredients(true);
+          try {
+            setShoppingStatus(await onAddIngredients(recipe));
+          } catch {
+            setShoppingStatus('Could not update the shopping list. Try again.');
+          } finally {
+            setIsAddingIngredients(false);
+          }
+        }} 
         className="glass-primary px-4 py-3"
       >
-        <Plus size={20} /> Add Ingredients to List
+        <Plus size={20} /> {isAddingIngredients ? 'Checking shopping list…' : 'Add Ingredients to List'}
       </button>
+      {shoppingStatus && <p role="status" className="text-sm">{shoppingStatus}</p>}
     </div>
   );
 };
@@ -381,6 +407,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('home');
   const [homeGreeting, setHomeGreeting] = useState(getHomeGreeting);
   const [tripDay, setTripDay] = useState(() => new Date().toDateString());
+  const [greetingRun, setGreetingRun] = useState(0);
   const [hasWrittenGreeting, setHasWrittenGreeting] = useState(false);
   
   // Data State
@@ -425,12 +452,26 @@ export default function App() {
       timer = scheduleRefresh();
     }
 
-    document.addEventListener('visibilitychange', refresh);
-    window.addEventListener('pageshow', refresh);
+    function replayGreeting() {
+      refresh();
+      setHasWrittenGreeting(false);
+      setGreetingRun((run) => run + 1);
+    }
+
+    function handleVisibility() {
+      if (document.visibilityState === 'visible') replayGreeting();
+    }
+
+    function handlePageShow(event) {
+      if (event.persisted) replayGreeting();
+    }
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pageshow', handlePageShow);
     return () => {
       window.clearTimeout(timer);
-      document.removeEventListener('visibilitychange', refresh);
-      window.removeEventListener('pageshow', refresh);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pageshow', handlePageShow);
     };
   }, []);
 
@@ -464,10 +505,18 @@ export default function App() {
   const itemNameInput = useRef(null);
   const itemSavePending = useRef(false);
   const [deleteYear, setDeleteYear] = useState(null);
+  const [itemToDelete, setItemToDelete] = useState(null);
+  const [isDeletingItem, setIsDeletingItem] = useState(false);
+  const [deleteItemError, setDeleteItemError] = useState('');
   
   const [newRecipeName, setNewRecipeName] = useState('');
   const [newRecipeIngredients, setNewRecipeIngredients] = useState([{ name: '', category: 'other' }]); 
   const [newRecipeInstructions, setNewRecipeInstructions] = useState('');
+  const [recipeLink, setRecipeLink] = useState('');
+  const [recipeImport, setRecipeImport] = useState(null);
+  const [isImportingRecipe, setIsImportingRecipe] = useState(false);
+  const [isSavingRecipe, setIsSavingRecipe] = useState(false);
+  const [recipeFormError, setRecipeFormError] = useState('');
 
   // --- Auth & Data Sync ---
 
@@ -949,12 +998,31 @@ export default function App() {
     }
   };
 
-  const deleteItem = async (id) => {
-    if (!user) return;
+  const requestItemDeletion = (item) => {
+    setDeleteItemError('');
+    setItemToDelete(item);
+  };
+
+  const deleteItem = async () => {
+    if (!user || !itemToDelete || isDeletingItem) return;
+    setIsDeletingItem(true);
+    setDeleteItemError('');
     try {
-      await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'items', id));
-    } catch (e) {
-      console.error("Error deleting item", e);
+      const itemRef = doc(db, 'artifacts', appId, 'public', 'data', 'items', itemToDelete.id);
+      const deleted = await runTransaction(db, async (transaction) => {
+        const snapshot = await transaction.get(itemRef);
+        if (!snapshot.exists()) return true;
+        if (Boolean(snapshot.data().isBought) !== Boolean(itemToDelete.isBought)) return false;
+        transaction.delete(itemRef);
+        return true;
+      });
+      if (deleted) setItemToDelete(null);
+      else setDeleteItemError('This item has moved on the shared list. Close this message and check the item again.');
+    } catch (error) {
+      console.error('Error deleting item', error);
+      setDeleteItemError('Could not delete the item. Try again.');
+    } finally {
+      setIsDeletingItem(false);
     }
   };
 
@@ -1031,8 +1099,40 @@ export default function App() {
     setNewRecipeIngredients(newRecipeIngredients.filter((_, i) => i !== index));
   };
 
+  const importRecipe = async () => {
+    if (!recipeLink.trim() || isImportingRecipe || isSavingRecipe) return;
+    if ((newRecipeName.trim() || newRecipeInstructions.trim() || newRecipeIngredients.some((ingredient) => ingredient.name.trim()))
+        && !window.confirm('Replace the current recipe draft with this import?')) return;
+    setIsImportingRecipe(true);
+    setRecipeFormError('');
+    try {
+      const response = await fetch('/api/import-recipe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: recipeLink.trim() }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error);
+      setRecipeImport({ sourceUrl: result.sourceUrl, imageUrl: result.imageUrl });
+      setNewRecipeName(result.name);
+      setNewRecipeInstructions(result.instructions);
+      setNewRecipeIngredients(result.ingredients.map((name) => ({
+        name,
+        category: recipeIngredientCategory(name, itemCategoryExamples),
+      })));
+    } catch (error) {
+      setRecipeFormError(error instanceof SyntaxError
+        ? 'Recipe import is unavailable. You can enter the recipe manually.'
+        : error.message || 'Could not import this recipe.');
+    } finally {
+      setIsImportingRecipe(false);
+    }
+  };
+
   const addRecipe = async () => {
-    if (!newRecipeName.trim() || !user) return;
+    if (!newRecipeName.trim() || !user || isSavingRecipe || isImportingRecipe) return;
+    setIsSavingRecipe(true);
+    setRecipeFormError('');
     
     const ingredientsList = newRecipeIngredients
       .filter(ing => ing.name.trim().length > 0)
@@ -1047,26 +1147,37 @@ export default function App() {
         name: newRecipeName.trim(),
         ingredients: ingredientsList,
         instructions: newRecipeInstructions,
+        ...recipeImport,
         createdAt: serverTimestamp()
       });
       setIsAddRecipeOpen(false);
       setNewRecipeName('');
       setNewRecipeIngredients([{ name: '', category: 'other' }]);
       setNewRecipeInstructions('');
+      setRecipeLink('');
+      setRecipeImport(null);
     } catch (e) {
       console.error("Error adding recipe", e);
+      setRecipeFormError('Could not save this recipe. Try again.');
+    } finally {
+      setIsSavingRecipe(false);
     }
   };
 
-  const addRecipeToShoppingList = async (recipe, showAlert = true) => {
-    if (!user) return;
-    const consolidatedIngredients = consolidateItemEntries(recipe.ingredients);
-
-    const promises = consolidatedIngredients.map(async (ing) => {
-      await addItem(ing.name, ing.category || 'other', ing.quantity || 1);
+  const addRecipeToShoppingList = async (recipe) => {
+    if (!user) throw new Error('Shopping list is unavailable');
+    const itemsRef = collection(db, 'artifacts', appId, 'public', 'data', 'items');
+    const latest = await getDocsFromServer(itemsRef);
+    const currentItems = latest.docs.map((snapshot) => ({ ...snapshot.data(), id: snapshot.id }));
+    const { added, skipped } = await addShoppingIngredients({
+      ingredients: recipe.ingredients,
+      currentItems,
+      itemRef: (id) => doc(itemsRef, id),
+      transact: (operation) => runTransaction(db, operation),
+      timestamp: serverTimestamp,
     });
-    await Promise.all(promises);
-    if (showAlert) alert(`Added ingredients for ${recipe.name} to list!`);
+    if (!added && !skipped) return 'This recipe has no ingredients to add.';
+    return skipped ? `Added ${added}. Already on the list: ${skipped}.` : `Added ${added} to the shopping list.`;
   };
 
   const addHistoryItemBack = (item) => openAddItemModal(item);
@@ -1088,11 +1199,16 @@ export default function App() {
         date: date.toISOString(),
       });
       
+      let ingredientStatus = '';
       if (window.confirm(`Do you want to add the ingredients for ${recipe.name} to your shopping list?`)) {
-        await addRecipeToShoppingList(recipe, false);
+        try {
+          ingredientStatus = ' ' + await addRecipeToShoppingList(recipe);
+        } catch {
+          ingredientStatus = ' Could not add ingredients. Try again from the recipe.';
+        }
       }
       
-      alert(`Planned ${recipe.name} for ${date.toLocaleDateString('en-US', {weekday: 'long'})}!`);
+      alert(`Planned ${recipe.name} for ${date.toLocaleDateString('en-US', {weekday: 'long'})}!${ingredientStatus}`);
     } catch(e) { console.error(e) }
   };
 
@@ -1106,7 +1222,7 @@ export default function App() {
       },
       recipes: {
         title: 'Our Recipes',
-        detail: `${recipes.length} ${recipes.length === 1 ? 'recipe' : 'recipes'} saved`,
+        detail: `${recipes.length} ${recipes.length === 1 ? 'recipe' : 'recipes'} saved${usesPreviewData ? ' · Preview data' : ''}`,
         search: { label: 'Search recipes', value: recipeSearchTerm, update: setRecipeSearchTerm },
       },
       history: {
@@ -1166,7 +1282,7 @@ export default function App() {
           <button type="button" aria-label="Settings" onClick={() => setActiveTab('settings')} className="glass-circle glass-surface">
             <Settings size={20} aria-hidden="true" />
           </button>
-          <h1 className="glass-greeting" aria-label={`${homeGreeting}, Marie & Jens`} data-writing={hasWrittenGreeting ? undefined : ''}>
+          <h1 key={greetingRun} className="glass-greeting" aria-label={`${homeGreeting}, Marie & Jens`} data-writing={hasWrittenGreeting ? undefined : ''}>
             <span className="glass-greeting-line glass-greeting-salutation">{homeGreeting}</span>
             <span className="glass-greeting-line glass-greeting-names" onAnimationEnd={() => setHasWrittenGreeting(true)}>
               Marie &amp; Jens
@@ -1268,6 +1384,11 @@ export default function App() {
                     <button type="button" aria-label={`Edit quantity for ${item.name}, currently ${formatQuantity(item)}`} onClick={() => openQuantityEditor(item)} className="glass-quantity">
                       <span>{formatQuantity(item)}</span>
                     </button>
+                    <button type="button" aria-label={`Delete ${item.name} from shopping list`}
+                      onClick={() => requestItemDeletion(item)}
+                      className="glass-circle glass-delete min-h-11 min-w-11 shrink-0">
+                      <Trash2 size={16} aria-hidden="true" />
+                    </button>
                   </div>
                 ))}
               </section>
@@ -1317,6 +1438,10 @@ export default function App() {
               <button type="button" aria-label={`Add ${item.name} back`} onClick={() => addHistoryItemBack(item)} className="glass-circle glass-inset glass-accent">
                 <Plus size={19} aria-hidden="true" />
               </button>
+              <button type="button" aria-label={`Delete ${item.name} from recents`}
+                onClick={() => requestItemDeletion(item)} className="glass-circle glass-inset glass-delete min-h-11 min-w-11 shrink-0">
+                <Trash2 size={16} aria-hidden="true" />
+              </button>
             </li>
           ))}
         </ul>
@@ -1331,7 +1456,15 @@ export default function App() {
           {filteredRecipes.map(recipe => (
             <li key={recipe.id} className="glass-surface glass-row">
               <button type="button" className="glass-row-link" onClick={() => setSelectedRecipe(recipe)}>
-                <span className="glass-row-icon"><ChefHat size={20} aria-hidden="true" /></span>
+                <span className="glass-row-icon relative overflow-hidden">
+                  <ChefHat size={20} aria-hidden="true" />
+                  {recipe.imageUrl && /^https:\/\//i.test(recipe.imageUrl) && (
+                    <img key={recipe.imageUrl} src={recipe.imageUrl} alt="" loading="lazy"
+                      referrerPolicy="no-referrer"
+                      className="absolute inset-0 h-full w-full object-cover"
+                      onError={(event) => { event.currentTarget.style.display = 'none'; }} />
+                  )}
+                </span>
                 <span className="glass-row-main">
                   <strong>{recipe.name}</strong>
                   <small>{recipe.ingredients.length} {recipe.ingredients.length === 1 ? 'ingredient' : 'ingredients'}</small>
@@ -1666,7 +1799,7 @@ export default function App() {
               )}
               {editingQuantity && (
                 <button type="button" className="min-h-11 w-full font-semibold text-red-700 [.theme-dark_&]:text-red-300" onClick={() => {
-                  deleteItem(editingQuantity.id);
+                  requestItemDeletion(editingQuantity);
                   closeAddItemModal();
                 }}>Remove from list</button>
               )}
@@ -1687,8 +1820,27 @@ export default function App() {
             </fieldset>
           </Modal>
 
-          <Modal isOpen={isAddRecipeOpen} onClose={() => setIsAddRecipeOpen(false)} title="New Recipe">
+          <Modal isOpen={isAddRecipeOpen} onClose={isImportingRecipe || isSavingRecipe ? undefined : () => setIsAddRecipeOpen(false)} title="New Recipe">
              <div className="space-y-4">
+              <div>
+                <label htmlFor="recipe-link" className="block text-sm font-medium text-gray-700 mb-1">Recipe link</label>
+                <div className="flex gap-2">
+                  <input id="recipe-link" type="url" value={recipeLink} onChange={(event) => setRecipeLink(event.target.value)}
+                    onKeyDown={(event) => { if (event.key === 'Enter') importRecipe(); }}
+                    placeholder="https://…" className="flex-1 min-w-0 p-3 border border-gray-300 rounded-xl text-base" />
+                  <button type="button" className="glass-primary shrink-0 px-3" disabled={!recipeLink.trim() || isImportingRecipe || isSavingRecipe}
+                    onClick={importRecipe}>{isImportingRecipe ? 'Importing…' : 'Import'}</button>
+                </div>
+                {recipeImport && (
+                  <div className="glass-inset mt-3 flex items-center gap-3 p-3">
+                    {recipeImport.imageUrl && (
+                      <img src={recipeImport.imageUrl} alt="" className="h-14 w-14 shrink-0 rounded-lg object-cover"
+                        referrerPolicy="no-referrer" onError={(event) => { event.currentTarget.hidden = true; }} />
+                    )}
+                    <p role="status" className="text-sm">Review the ingredients, categories, and instructions before saving.</p>
+                  </div>
+                )}
+              </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Recipe Name</label>
                 <input type="text" value={newRecipeName} onChange={(e) => setNewRecipeName(e.target.value)} placeholder="e.g. Spaghetti Carbonara" className="w-full p-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none text-base" />
@@ -1699,24 +1851,26 @@ export default function App() {
                 <label className="block text-sm font-medium text-gray-700 mb-2">Ingredients</label>
                 <div className="space-y-2">
                   {newRecipeIngredients.map((ing, index) => (
-                    <div key={index} className="flex gap-2">
+                    <div key={index} className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 sm:grid-cols-[minmax(0,1fr)_11rem_auto]">
                       <input 
                         type="text"
                         value={ing.name}
                         onChange={(e) => updateNewRecipeIngredient(index, 'name', e.target.value)}
                         placeholder="Ingredient"
-                        className="flex-1 min-w-0 bg-gray-50 p-2.5 rounded-lg border border-gray-200 focus:ring-2 focus:ring-indigo-500 outline-none text-base"
+                        aria-label={`Ingredient ${index + 1}`}
+                        className="col-span-2 min-w-0 sm:col-span-1 bg-gray-50 p-2.5 rounded-lg border border-gray-200 focus:ring-2 focus:ring-indigo-500 outline-none text-base"
                       />
                       <select
                         value={ing.category}
+                        aria-label={`Category for ${ing.name || `ingredient ${index + 1}`}`}
                         onChange={(e) => updateNewRecipeIngredient(index, 'category', e.target.value)}
-                        className="w-24 sm:w-32 bg-gray-50 p-2.5 rounded-lg border border-gray-200 focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
+                        className="w-full min-w-0 bg-gray-50 p-2.5 rounded-lg border border-gray-200 focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
                       >
-                        <option value="other">Other</option>
                         {DEFAULT_CATEGORIES.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                       </select>
                       <button 
                         onClick={() => removeNewRecipeIngredientRow(index)}
+                        aria-label={`Remove ingredient ${index + 1}`}
                         className="p-2.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"
                       >
                         <X size={18} />
@@ -1736,7 +1890,28 @@ export default function App() {
                 <label className="block text-sm font-medium text-gray-700 mb-1">Instructions</label>
                 <textarea value={newRecipeInstructions} onChange={(e) => setNewRecipeInstructions(e.target.value)} placeholder="1. Boil pasta..." rows={5} className="w-full p-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none resize-none text-base" />
               </div>
-              <button onClick={addRecipe} className="glass-primary px-4 py-3">Save Recipe</button>
+              {recipeFormError && <p role="alert" className="text-sm text-red-600">{recipeFormError}</p>}
+              <button onClick={addRecipe} disabled={isImportingRecipe || isSavingRecipe || !newRecipeName.trim()}
+                className="glass-primary w-full px-4 py-3">{isSavingRecipe ? 'Saving…' : 'Save Recipe'}</button>
+            </div>
+          </Modal>
+
+          <Modal isOpen={Boolean(itemToDelete)}
+            onClose={isDeletingItem ? undefined : () => setItemToDelete(null)}
+            title={itemToDelete ? `Delete ${itemToDelete.name}?` : ''}>
+            <div className="space-y-4">
+              <p className="text-sm">{itemToDelete?.isBought
+                ? 'This removes the item from Recently Bought.'
+                : 'This removes the item from your shopping list.'}</p>
+              {deleteItemError && <p role="alert" className="text-sm text-red-600">{deleteItemError}</p>}
+              <div className="flex gap-2">
+                <button type="button" disabled={isDeletingItem} onClick={() => setItemToDelete(null)}
+                  className="glass-inset min-h-11 flex-1 p-3 font-semibold">Cancel</button>
+                <button type="button" disabled={isDeletingItem} onClick={deleteItem}
+                  className="min-h-11 flex-1 rounded-xl bg-red-700 p-3 font-semibold text-white disabled:opacity-60">
+                  {isDeletingItem ? 'Deleting…' : 'Delete item'}
+                </button>
+              </div>
             </div>
           </Modal>
 
@@ -1751,7 +1926,6 @@ export default function App() {
              {selectedRecipe && (
                 <RecipeDetailContent 
                   recipe={selectedRecipe} 
-                  onClose={() => setSelectedRecipe(null)}
                   onUpdate={updateRecipe}
                   onAddIngredients={addRecipeToShoppingList}
                 />
