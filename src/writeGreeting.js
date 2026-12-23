@@ -1,5 +1,6 @@
 const LETTER_DELAY = 48;
 const LINE_PAUSE = 150;
+const RESUME_DEBOUNCE = 250;
 
 export function writeGreeting(lines, complete) {
   const characters = lines.map(({ text }) => Array.from(text));
@@ -28,18 +29,25 @@ export function writeGreeting(lines, complete) {
 }
 
 export function onGreetingResume(document, window, replay) {
-  function handleVisibility() {
-    if (document.visibilityState === 'visible') replay();
+  let lastReplay = -Infinity;
+
+  function replayIfVisible() {
+    const now = Date.now();
+    if (document.visibilityState !== 'visible' || now - lastReplay < RESUME_DEBOUNCE) return;
+    lastReplay = now;
+    replay();
   }
 
   function handlePageShow(event) {
-    if (event.persisted) replay();
+    if (event.persisted) replayIfVisible();
   }
 
-  document.addEventListener('visibilitychange', handleVisibility);
+  document.addEventListener('visibilitychange', replayIfVisible);
   window.addEventListener('pageshow', handlePageShow);
+  window.addEventListener('focus', replayIfVisible);
   return () => {
-    document.removeEventListener('visibilitychange', handleVisibility);
+    document.removeEventListener('visibilitychange', replayIfVisible);
     window.removeEventListener('pageshow', handlePageShow);
+    window.removeEventListener('focus', replayIfVisible);
   };
 }

@@ -274,16 +274,18 @@ const RecipeDetailContent = ({ recipe, onUpdate, onAddIngredients }) => {
           <label className="block text-sm font-bold text-gray-500 uppercase mb-2">Ingredients</label>
           <div className="space-y-2">
             {editedIngredients.map((ing, index) => (
-              <div key={index} className="flex gap-2">
+              <div key={index} className="glass-ingredient-row">
                 <input 
                   type="text"
                   value={ing.name}
                   onChange={(e) => updateIngredient(index, 'name', e.target.value)}
                   placeholder="Ingredient"
-                  className="flex-1 min-w-0 bg-gray-50 p-2.5 rounded-lg border border-gray-200 focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
+                  aria-label={`Ingredient ${index + 1}`}
+                  className="min-w-0 bg-gray-50 px-2 py-2.5 rounded-lg border border-gray-200 focus:ring-2 focus:ring-indigo-500 outline-none text-base"
                 />
                 <select
                   value={ing.category}
+                  aria-label={`Category for ${ing.name || `ingredient ${index + 1}`}`}
                   onChange={(e) => updateIngredient(index, 'category', e.target.value)}
                   className="w-24 sm:w-32 bg-gray-50 p-2.5 rounded-lg border border-gray-200 focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
                 >
@@ -292,6 +294,7 @@ const RecipeDetailContent = ({ recipe, onUpdate, onAddIngredients }) => {
                 </select>
                 <button 
                   onClick={() => removeIngredient(index)}
+                  aria-label={`Remove ingredient ${index + 1}`}
                   className="p-2.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"
                 >
                   <X size={18} />
@@ -469,10 +472,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!user || activeTab !== 'home' || hasWrittenGreeting) return;
+    if (!user || activeTab !== 'home' || hasWrittenGreeting || backgroundMotion === 'off') return;
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
     const finish = () => setHasWrittenGreeting(true);
-    if (motion.matches) {
+    if (backgroundMotion === 'system' && motion.matches) {
       const timer = window.setTimeout(finish, 0);
       return () => window.clearTimeout(timer);
     }
@@ -481,7 +484,7 @@ export default function App() {
       { text: 'Marie & Jens', element: greetingNames.current },
     ], finish);
     const handleMotion = (event) => {
-      if (event.matches) {
+      if (backgroundMotion === 'system' && event.matches) {
         stop();
         finish();
       }
@@ -491,7 +494,7 @@ export default function App() {
       motion.removeEventListener('change', handleMotion);
       stop();
     };
-  }, [activeTab, greetingRun, hasWrittenGreeting, homeGreeting, user]);
+  }, [activeTab, backgroundMotion, greetingRun, hasWrittenGreeting, homeGreeting, user]);
 
   const updateAppearance = (value) => {
     setAppearance(value);
@@ -1300,7 +1303,7 @@ export default function App() {
           <button type="button" aria-label="Settings" onClick={() => setActiveTab('settings')} className="glass-circle glass-surface">
             <Settings size={20} aria-hidden="true" />
           </button>
-          <h1 key={greetingRun} className="glass-greeting" aria-label={`${homeGreeting}, Marie & Jens`} data-writing={hasWrittenGreeting ? undefined : ''}>
+          <h1 key={greetingRun} className="glass-greeting" aria-label={`${homeGreeting}, Marie & Jens`} data-writing={hasWrittenGreeting || backgroundMotion === 'off' ? undefined : ''} data-greeting-motion={backgroundMotion}>
             <span className="glass-greeting-line glass-greeting-salutation" aria-hidden="true">
               <span className="glass-greeting-text">{homeGreeting}</span>
               <span className="glass-greeting-reveal" ref={greetingSalutation} />
@@ -1349,8 +1352,8 @@ export default function App() {
       <section><p className="text-xs font-bold uppercase tracking-widest text-gray-400 mb-2">General</p><div className="glass-surface glass-card overflow-hidden"><div className="p-4 border-b border-purple-50"><div className="flex gap-3 items-center mb-3"><span className="p-2 rounded-xl bg-purple-50 text-[#7548D8]"><Settings size={18} /></span><span><strong className="block">Appearance</strong><small className="text-gray-500">System follows your iPhone schedule</small></span></div><div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-purple-50">{['system','light','dark'].map(mode => <button key={mode} onClick={() => updateAppearance(mode)} className={`py-2 rounded-lg text-xs font-bold capitalize ${appearance === mode ? 'bg-white text-[#7548D8] shadow-sm' : 'text-gray-500'}`}>{mode}</button>)}</div></div><div className="flex gap-3 items-center p-4"><span className="p-2 rounded-xl bg-purple-50 text-[#7548D8]"><Package size={18} /></span><span><strong className="block">Categories</strong><small className="text-gray-500">{DEFAULT_CATEGORIES.length} categories · English primary</small></span></div></div></section>
       <section className="glass-surface glass-card p-4">
         <fieldset>
-          <legend className="font-bold">Background motion</legend>
-          <p className="text-sm text-gray-500 mb-3">Animate the waves on Home. System follows Reduce Motion.</p>
+          <legend className="font-bold">Home motion</legend>
+          <p className="text-sm text-gray-500 mb-3">Animate the greeting and waves. System follows Reduce Motion.</p>
           <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-purple-50">
             {['on', 'system', 'off'].map(mode => (
               <button
@@ -1873,14 +1876,14 @@ export default function App() {
                 <label className="block text-sm font-medium text-gray-700 mb-2">Ingredients</label>
                 <div className="space-y-2">
                   {newRecipeIngredients.map((ing, index) => (
-                    <div key={index} className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 sm:grid-cols-[minmax(0,1fr)_11rem_auto]">
+                    <div key={index} className="glass-ingredient-row">
                       <input 
                         type="text"
                         value={ing.name}
                         onChange={(e) => updateNewRecipeIngredient(index, 'name', e.target.value)}
                         placeholder="Ingredient"
                         aria-label={`Ingredient ${index + 1}`}
-                        className="col-span-2 min-w-0 sm:col-span-1 bg-gray-50 p-2.5 rounded-lg border border-gray-200 focus:ring-2 focus:ring-indigo-500 outline-none text-base"
+                        className="min-w-0 bg-gray-50 px-2 py-2.5 rounded-lg border border-gray-200 focus:ring-2 focus:ring-indigo-500 outline-none text-base"
                       />
                       <select
                         value={ing.category}

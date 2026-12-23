@@ -168,14 +168,17 @@
 .glass-greeting-line { position: relative; }
 .glass-greeting-reveal { display: none; }
 
-@media (prefers-reduced-motion: no-preference) {
-  .glass-greeting[data-writing] .glass-greeting-text { visibility: hidden; }
-  .glass-greeting[data-writing] .glass-greeting-reveal {
-    display: block;
-    position: absolute;
-    inset: 0.08em 0.17em;
-    text-align: left;
-  }
+.glass-greeting[data-writing] .glass-greeting-text { visibility: hidden; }
+.glass-greeting[data-writing] .glass-greeting-reveal {
+  display: block;
+  position: absolute;
+  inset: 0.08em 0.17em;
+  text-align: left;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glass-greeting[data-greeting-motion="system"] .glass-greeting-text { visibility: visible; }
+  .glass-greeting[data-greeting-motion="system"] .glass-greeting-reveal { display: none; }
 }
 
 .glass-surface {
@@ -237,6 +240,25 @@
   background: linear-gradient(165deg, #844dde, #6532b8 78%);
   border: 1px solid rgb(255 255 255 / 40%);
   box-shadow: inset 0 1px 1px rgb(255 255 255 / 28%), 0 8px 17px rgb(100 42 175 / 25%);
+}
+
+.glass-ingredient-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, min(40%, 11rem)) 44px;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.glass-ingredient-row > input,
+.glass-ingredient-row > select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+}
+
+.glass-ingredient-row > select {
+  padding-inline: 8px;
+  text-overflow: ellipsis;
 }
 
 .glass-recipe-link-row {
