@@ -1,3 +1,4 @@
+import { onGreetingResume, writeGreeting } from './writeGreeting';
 import SilkWaves from './SilkWaves';
 import './softGlass.css';
 import React, { useState, useEffect, useMemo, useRef, useId } from 'react';
@@ -409,6 +410,8 @@ export default function App() {
   const [tripDay, setTripDay] = useState(() => new Date().toDateString());
   const [greetingRun, setGreetingRun] = useState(0);
   const [hasWrittenGreeting, setHasWrittenGreeting] = useState(false);
+  const greetingSalutation = useRef(null);
+  const greetingNames = useRef(null);
   
   // Data State
   const [items, setItems] = useState([]);
@@ -458,22 +461,37 @@ export default function App() {
       setGreetingRun((run) => run + 1);
     }
 
-    function handleVisibility() {
-      if (document.visibilityState === 'visible') replayGreeting();
-    }
-
-    function handlePageShow(event) {
-      if (event.persisted) replayGreeting();
-    }
-
-    document.addEventListener('visibilitychange', handleVisibility);
-    window.addEventListener('pageshow', handlePageShow);
+    const unsubscribe = onGreetingResume(document, window, replayGreeting);
     return () => {
       window.clearTimeout(timer);
-      document.removeEventListener('visibilitychange', handleVisibility);
-      window.removeEventListener('pageshow', handlePageShow);
+      unsubscribe();
     };
   }, []);
+
+  useEffect(() => {
+    if (!user || activeTab !== 'home' || hasWrittenGreeting) return;
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const finish = () => setHasWrittenGreeting(true);
+    if (motion.matches) {
+      const timer = window.setTimeout(finish, 0);
+      return () => window.clearTimeout(timer);
+    }
+    const stop = writeGreeting([
+      { text: homeGreeting, element: greetingSalutation.current },
+      { text: 'Marie & Jens', element: greetingNames.current },
+    ], finish);
+    const handleMotion = (event) => {
+      if (event.matches) {
+        stop();
+        finish();
+      }
+    };
+    motion.addEventListener('change', handleMotion);
+    return () => {
+      motion.removeEventListener('change', handleMotion);
+      stop();
+    };
+  }, [activeTab, greetingRun, hasWrittenGreeting, homeGreeting, user]);
 
   const updateAppearance = (value) => {
     setAppearance(value);
@@ -1283,9 +1301,13 @@ export default function App() {
             <Settings size={20} aria-hidden="true" />
           </button>
           <h1 key={greetingRun} className="glass-greeting" aria-label={`${homeGreeting}, Marie & Jens`} data-writing={hasWrittenGreeting ? undefined : ''}>
-            <span className="glass-greeting-line glass-greeting-salutation">{homeGreeting}</span>
-            <span className="glass-greeting-line glass-greeting-names" onAnimationEnd={() => setHasWrittenGreeting(true)}>
-              Marie &amp; Jens
+            <span className="glass-greeting-line glass-greeting-salutation" aria-hidden="true">
+              <span className="glass-greeting-text">{homeGreeting}</span>
+              <span className="glass-greeting-reveal" ref={greetingSalutation} />
+            </span>
+            <span className="glass-greeting-line glass-greeting-names" aria-hidden="true">
+              <span className="glass-greeting-text">Marie &amp; Jens</span>
+              <span className="glass-greeting-reveal" ref={greetingNames} />
             </span>
           </h1>
         </div>
@@ -1824,11 +1846,11 @@ export default function App() {
              <div className="space-y-4">
               <div>
                 <label htmlFor="recipe-link" className="block text-sm font-medium text-gray-700 mb-1">Recipe link</label>
-                <div className="flex gap-2">
+                <div className="glass-recipe-link-row">
                   <input id="recipe-link" type="url" value={recipeLink} onChange={(event) => setRecipeLink(event.target.value)}
                     onKeyDown={(event) => { if (event.key === 'Enter') importRecipe(); }}
-                    placeholder="https://…" className="flex-1 min-w-0 p-3 border border-gray-300 rounded-xl text-base" />
-                  <button type="button" className="glass-primary shrink-0 px-3" disabled={!recipeLink.trim() || isImportingRecipe || isSavingRecipe}
+                    placeholder="https://…" className="w-full min-w-0 p-3 border border-gray-300 rounded-xl text-base" />
+                  <button type="button" className="glass-primary glass-recipe-import" disabled={!recipeLink.trim() || isImportingRecipe || isSavingRecipe}
                     onClick={importRecipe}>{isImportingRecipe ? 'Importing…' : 'Import'}</button>
                 </div>
                 {recipeImport && (

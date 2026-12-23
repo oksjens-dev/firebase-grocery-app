@@ -165,19 +165,17 @@
 .glass-greeting-salutation { font-size: clamp(26px, 8.7vw, 38px); }
 .glass-greeting-names { font-size: clamp(38px, 14.1vw, 60px); font-weight: 800; }
 
-@media (prefers-reduced-motion: no-preference) {
-  .glass-greeting[data-writing] .glass-greeting-line {
-    animation: glass-greeting-write 780ms linear both;
-  }
-  .glass-greeting[data-writing] .glass-greeting-names {
-    animation-duration: 910ms;
-    animation-delay: 810ms;
-  }
-}
+.glass-greeting-line { position: relative; }
+.glass-greeting-reveal { display: none; }
 
-@keyframes glass-greeting-write {
-  from { -webkit-clip-path: inset(0 100% 0 0); clip-path: inset(0 100% 0 0); }
-  to { -webkit-clip-path: inset(0 -8% 0 -8%); clip-path: inset(0 -8% 0 -8%); }
+@media (prefers-reduced-motion: no-preference) {
+  .glass-greeting[data-writing] .glass-greeting-text { visibility: hidden; }
+  .glass-greeting[data-writing] .glass-greeting-reveal {
+    display: block;
+    position: absolute;
+    inset: 0.08em 0.17em;
+    text-align: left;
+  }
 }
 
 .glass-surface {
@@ -239,6 +237,20 @@
   background: linear-gradient(165deg, #844dde, #6532b8 78%);
   border: 1px solid rgb(255 255 255 / 40%);
   box-shadow: inset 0 1px 1px rgb(255 255 255 / 28%), 0 8px 17px rgb(100 42 175 / 25%);
+}
+
+.glass-recipe-link-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: 8px;
+}
+
+.glass-recipe-import.glass-primary {
+  width: auto;
+  min-height: 46px;
+  padding-inline: 16px;
+  border-radius: 12px;
+  font-size: 15px;
 }
 
 .glass-primary:active { background: #6332b5; }
