@@ -69,7 +69,7 @@ import {
   itemSimilarity,
   normalizeItemName,
 } from './itemMatching';
-import { buildShoppingAnalytics, eventYear, getDailyShoppingInsight } from './shoppingAnalytics';
+import { buildShoppingAnalytics, eventYear, getDailyShoppingInsight, isOpenTripItem } from './shoppingAnalytics';
 
 // --- Firebase Configuration ---
 const getFirebaseConfig = () => {
@@ -134,8 +134,8 @@ const formatQuantity = (item) => {
   return unit === 'x' ? `${value}×` : `${value}${unit}`;
 };
 
-const getHomeGreeting = () => {
-  const hour = new Date().getHours();
+const getHomeGreeting = (now = new Date()) => {
+  const hour = now.getHours();
   if (hour < 12) return 'Good morning';
   if (hour < 18) return 'Good afternoon';
   return 'Good evening';
@@ -380,6 +380,7 @@ export default function App() {
   const [isLoadingLong, setIsLoadingLong] = useState(false);
   const [activeTab, setActiveTab] = useState('home');
   const [homeGreeting, setHomeGreeting] = useState(getHomeGreeting);
+  const [tripDay, setTripDay] = useState(() => new Date().toDateString());
   const [hasWrittenGreeting, setHasWrittenGreeting] = useState(false);
   
   // Data State
@@ -413,12 +414,23 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const refresh = () => setHomeGreeting(getHomeGreeting());
-    const interval = window.setInterval(refresh, 60000);
+    const scheduleRefresh = () => window.setTimeout(refresh, 60000 - Date.now() % 60000);
+    let timer = scheduleRefresh();
+
+    function refresh() {
+      const now = new Date();
+      setHomeGreeting(getHomeGreeting(now));
+      setTripDay(now.toDateString());
+      window.clearTimeout(timer);
+      timer = scheduleRefresh();
+    }
+
     document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('pageshow', refresh);
     return () => {
-      window.clearInterval(interval);
+      window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('pageshow', refresh);
     };
   }, []);
 
@@ -606,7 +618,8 @@ export default function App() {
   // --- Derived State ---
   const shoppingList = useMemo(() => items.filter(i => !i.isBought).sort((a,b) => b.createdAt?.seconds - a.createdAt?.seconds), [items]);
   const historyList = useMemo(() => items.filter(i => i.isBought).sort((a,b) => b.boughtAt?.seconds - a.boughtAt?.seconds), [items]);
-  const tripItems = historyList.filter(item => item.purchaseEventId && item.inCurrentTrip);
+  const tripItems = historyList.filter(item => isOpenTripItem(item, tripDay));
+  const undoableTripItem = tripItems.find(item => item.purchaseEventId === checkoffNotice?.item?.purchaseEventId);
   
   // Filtered lists
   const filteredShoppingList = useMemo(() => {
@@ -897,7 +910,7 @@ export default function App() {
       const restored = await runTransaction(db, async transaction => {
         const snapshot = await transaction.get(itemRef);
         const current = snapshot.data();
-        if (!current?.isBought || current.purchaseEventId !== eventRef.id) return false;
+        if (!isOpenTripItem(current, new Date().toDateString()) || current.purchaseEventId !== eventRef.id) return false;
         transaction.update(itemRef, {
           isBought: false,
           boughtAt: null,
@@ -1555,7 +1568,7 @@ export default function App() {
                 <div role="status" className={checkoffNotice ? 'glass-status glass-surface sticky top-0 z-20 mb-3 flex items-center gap-2 px-3 py-1' : ''}>
                   {checkoffNotice && <>
                     <span className="flex-1 text-sm">{checkoffNotice.message}</span>
-                    {checkoffNotice.item && <button type="button" onClick={() => undoCheckoff(checkoffNotice.item)} className="min-h-11 px-2 font-bold text-[#7548D8] [.theme-dark_&]:text-purple-300">Undo</button>}
+                    {undoableTripItem && <button type="button" onClick={() => undoCheckoff(undoableTripItem)} className="min-h-11 px-2 font-bold text-[#7548D8] [.theme-dark_&]:text-purple-300">Undo</button>}
                     <button type="button" aria-label="Dismiss message" onClick={() => setCheckoffNotice(null)} className="min-h-11 min-w-11 grid place-items-center"><X size={18} /></button>
                   </>}
                 </div>

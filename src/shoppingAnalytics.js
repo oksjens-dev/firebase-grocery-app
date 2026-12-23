@@ -6,6 +6,11 @@ const toDate = (value) => {
   return Number.isNaN(date.getTime()) ? null : date;
 };
 
+export const isOpenTripItem = (item, day) => (
+  Boolean(item?.isBought && item.purchaseEventId && item.inCurrentTrip
+    && toDate(item.boughtAt)?.toDateString() === day)
+);
+
 export const groupShoppingTrips = (events, gapHours = 4) => {
   const sorted = events
     .map((event) => ({ ...event, date: toDate(event.checkedAt || event.boughtAt) }))
